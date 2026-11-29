@@ -3,6 +3,7 @@
     settings();
     addRows();
     wrapMain();
+    wrapParser();
 
     Lampa.Listener.follow('full', function (e) {
       if (e.type === 'build' && e.name === 'episodes' && window.innerWidth > 790) {

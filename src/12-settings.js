@@ -32,7 +32,8 @@
       ['lamplight_menu', 'Быстрые действия', 'По долгому нажатию OK на главной', true],
       ['lamplight_nocam', 'Скрывать экранки', 'TS, CAM и похожие', false],
       ['lamplight_seen', 'Приглушать просмотренное', '', true],
-      ['lamplight_marks', 'Отметки на карточке', 'Статус, галочки у серий, кнопка «Посмотрел»', true]].forEach(function (p) {
+      ['lamplight_marks', 'Отметки на карточке', 'Статус, галочки у серий, кнопка «Посмотрел»', true],
+      ['lamplight_torrents', 'Экран торрентов', 'Лучший выбор, озвучка, размер на серию. Выключи, если мешает', true]].forEach(function (p) {
       Lampa.SettingsApi.addParam({ component: C, param: { name: p[0], type: 'trigger', default: p[3] }, field: { name: p[1], description: p[2] } });
     });
     Lampa.SettingsApi.addParam({ component: C, param: { name: 'lamplight_rows_btn', type: 'button' }, field: { name: 'Ряды главного экрана', description: 'Скрыть, закрепить, поменять порядок' }, onChange: rowsMenu });
