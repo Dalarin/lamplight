@@ -1,0 +1,121 @@
+  /* ---------- Trakt: через методы установленного плагина, токен не читаем ---------- */
+  function trakt() {
+    var api = window.TraktTV && window.TraktTV.api;
+    return api && Lampa.Storage.get('trakt_token', '') && on('lamplight_trakt') ? api : null;
+  }
+  /* плагин Trakt догружается позже нас: ждём, только если вход выполнен */
+  function traktWanted() { return !!Lampa.Storage.get('trakt_token', '') && on('lamplight_trakt'); }
+  function waitTrakt(done) {
+    var t0 = Date.now();
+    (function check() {
+      var api = trakt();
+      if (api || !traktWanted() || Date.now() - t0 > 2500) return done(api);
+      setTimeout(check, 100);
+    })();
+  }
+  function traktItem(media, tv, extra) {
+    var id = media && media.ids && media.ids.tmdb;
+    if (!id) return null;
+    var d = { id: id, source: 'tmdb', title: media.title, original_title: media.title, vote_average: +(media.rating || media.vote_average || 0), poster: media.poster || '' };
+    if (tv) { d.name = media.title; d.original_name = media.title; }
+    for (var k in extra) d[k] = extra[k];
+    return d;
+  }
+  function call(fn) { return new Promise(function (ok) { try { Promise.resolve(fn()).then(ok, function () { ok(null); }); } catch (e) { ok(null); } }); }
+  function within(ms, p) { return Promise.race([p, new Promise(function (ok) { setTimeout(function () { ok(null); }, ms); })]); }
+
+  /* первым 12 дозапрашиваем описание, остальные как есть; без постера не показываем */
+  function enrich(list) {
+    return within(2500, Promise.all(list.slice(0, 12).map(function (d) {
+      return new Promise(function (ok) { meta(d, function (m) { fill(d, m); ok(); }); });
+    }))).then(function () { return list.filter(function (d) { return d.poster_path || d.poster; }); });
+  }
+
+  function localHistory() {
+    var list = [];
+    try { list = Lampa.Favorite.get({ type: 'history' }) || []; } catch (e) { }
+    if (!Array.isArray(list)) return [];
+    var last = load('online_watched_last', {});
+    return list.slice(0, 40).map(function (src) {
+      var d = {}, k, st = {};
+      for (k in src) if (k !== 'params') d[k] = src[k];
+      try { st = Lampa.Favorite.check(src) || {}; } catch (e) { }
+      if (!d.id || st.viewed || st.thrown) return null;
+      d.lg_progress = percent(d);
+      if (d.lg_progress >= 90) return null;
+      if (kind(d) === 'tv') {
+        try {
+          var w = last[Lampa.Utils.hash(d.original_title || d.original_name)];
+          if (w && w.episode) {
+            d.lg_at = [+w.season, +w.episode];
+            d.lg_note = 'сезон ' + w.season + ', серия ' + w.episode;
+            if (Lampa.Timeline.watchedEpisode) d.lg_progress = +Lampa.Timeline.watchedEpisode(d, w.season, w.episode) || 0;
+          }
+        } catch (e) { }
+      }
+      return d;
+    }).filter(Boolean);
+  }
+
+  /* ---------- что посмотрено в Trakt: один запрос, компактно, обновление раз в 5 минут ---------- */
+  var W = { t: 0, movies: {}, shows: {} }, wWait = null;
+  function watchedAll(done) {
+    var api = trakt();
+    if (!api || typeof api.get !== 'function') return done(null);
+    if (W.t && Date.now() - W.t < 3e5) return done(W);
+    if (wWait) { wWait.push(done); return; }
+    wWait = [done];
+    within(8000, Promise.all([call(function () { return api.get('/sync/watched/movies'); }), call(function () { return api.get('/sync/watched/shows?extended=full'); })])).then(function (r) {
+      if (r && Array.isArray(r[0]) && Array.isArray(r[1])) {
+        var movies = {}, shows = {};
+        r[0].forEach(function (m) { if (m.movie && m.movie.ids && m.movie.ids.tmdb) movies[m.movie.ids.tmdb] = m.last_watched_at || 1; });
+        r[1].forEach(function (w) {
+          var sh = w.show;
+          if (!sh || !sh.ids || !sh.ids.tmdb) return;
+          var o = { aired: +sh.aired_episodes || 0, eps: {} };
+          (w.seasons || []).forEach(function (se) {
+            if (se.number > 0) o.eps[se.number] = (se.episodes || []).map(function (ep) { return ep.number; }); // спецвыпуски не считаем
+          });
+          shows[sh.ids.tmdb] = o;
+        });
+        W = { t: Date.now(), movies: movies, shows: shows };
+      }
+      var list = wWait;
+      wWait = null;
+      list.forEach(function (f) { f(W.t ? W : null); });
+    });
+  }
+  function showStat(o) {
+    var n = 0, last = [0, 0];
+    Object.keys(o.eps).forEach(function (s) {
+      n += o.eps[s].length;
+      o.eps[s].forEach(function (e) { if (+s > last[0] || (+s === last[0] && e > last[1])) last = [+s, e]; });
+    });
+    return { n: n, last: last };
+  }
+  function epSeen(id, s, e) { var o = W.shows[id]; return !!(o && o.eps[s] && o.eps[s].indexOf(e) >= 0); }
+  function addSeen(d, s, list) {
+    if (kind(d) === 'movie') { W.movies[d.id] = new Date().toISOString(); return; }
+    var o = W.shows[d.id] || (W.shows[d.id] = { aired: 0, eps: {} });
+    o.eps[s] = o.eps[s] || [];
+    list.forEach(function (e) { if (o.eps[s].indexOf(e) < 0) o.eps[s].push(e); });
+  }
+
+  /* что в Trakt уже посмотрено целиком */
+  function traktDone(api) {
+    return new Promise(function (ok) {
+      if (!api || typeof api.get !== 'function') return ok({});
+      watchedAll(function (w) {
+        var out = {};
+        if (w) {
+          Object.keys(w.movies).forEach(function (id) { out['movie/' + id] = true; });
+          Object.keys(w.shows).forEach(function (id) {
+            var st = showStat(w.shows[id]);
+            out['tv/' + id] = w.shows[id].aired > 0 && st.n >= w.shows[id].aired ? true : st.last;
+          });
+        }
+        ok(out);
+      });
+    });
+  }
+

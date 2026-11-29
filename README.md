@@ -7,3 +7,5 @@
     https://dalarin.github.io/lamplight/lamplight.js
 
 Настройки плагина: Настройки → Lamplight. Списки Trakt появляются, если установлен плагин Trakt.TV и выполнен вход.
+
+Разработка: исходники в `src/`, сборка командой `./build.sh`. Файл `lamplight.js` руками не правим.
