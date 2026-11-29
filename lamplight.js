@@ -88,12 +88,17 @@
     '.lgh.lg-m-light .lgh-act::after,.lgh.lg-m-full .lgh-act::after{transition:opacity .12s}',
     '.lgh .card.lg-picked .card__view::after{content:"";position:absolute;top:-.5em;left:-.5em;right:-.5em;bottom:-.5em;border:.3em solid rgba(255,223,158,.45);border-radius:1.4em;pointer-events:none}',
     '.lgh .card__quality{display:none}',
+    /* загрузка постера: тёмная плитка с названием, постер проявляется */
+    '.lgh .card__view[data-lg]::before{content:attr(data-lg);position:absolute;left:0;top:0;right:0;bottom:0;padding:1em;border-radius:1em;background:rgba(255,255,255,.07);color:rgba(255,255,255,.45);font-size:1.15em;line-height:1.25;display:flex;align-items:flex-end;overflow:hidden}',
+    '.lgh .card__view[data-lg] .card__img{opacity:0}',
+    '.lgh .card__view[data-lg] .card__img.lg-in{opacity:1}',
+    '.lgh.lg-m-light .card__img,.lgh.lg-m-full .card__img{transition:opacity .25s ease-out}',
     '.lgh .lg-bar{position:absolute;left:.7em;right:.7em;bottom:.7em;height:.4em;border-radius:.2em;background:rgba(0,0,0,.6);overflow:hidden;z-index:2}',
     '.lgh .lg-started .card__vote{display:none}',
     '.lgh .lg-bar i{display:block;height:100%;background:#fff}',
     '.lgh .lg-q{position:absolute;right:.6em;top:.6em;padding:.2em .5em;border-radius:.35em;font-size:.95em;font-weight:700;line-height:1.2;background:rgba(0,0,0,.72);color:#fff;z-index:2}',
     '.lgh .lg-q.bad{background:#b3392c}',
-    '.lgh .card.lg-seen:not(.focus) .card__img{opacity:.4}',
+    '.lgh .card.lg-seen:not(.focus) .card__view[data-lg] .card__img.lg-in{opacity:.4}',
     '.lgh .card.lg-gone{opacity:.25}',
     '.lgh.lg-m-light .lgh-bg img,.lgh.lg-m-full .lgh-bg img{transition:opacity .35s ease-out}',
     '.lgh.lg-m-full .card .card__view{transition:transform .12s ease-out}',
@@ -339,6 +344,16 @@
     var api = window.TraktTV && window.TraktTV.api;
     return api && Lampa.Storage.get('trakt_token', '') && on('lamplight_trakt') ? api : null;
   }
+  /* плагин Trakt догружается позже нас: ждём, только если вход выполнен */
+  function traktWanted() { return !!Lampa.Storage.get('trakt_token', '') && on('lamplight_trakt'); }
+  function waitTrakt(done) {
+    var t0 = Date.now();
+    (function check() {
+      var api = trakt();
+      if (api || !traktWanted() || Date.now() - t0 > 2500) return done(api);
+      setTimeout(check, 100);
+    })();
+  }
   function traktItem(media, tv, extra) {
     var id = media && media.ids && media.ids.tmdb;
     if (!id) return null;
@@ -419,8 +434,10 @@
     });
   }
 
-  function continues(done) {
-    var local = localHistory(), api = trakt(), watched = load('lamplight_watched', {});
+  function continues(done) { waitTrakt(function (api) { continuesWith(api, done); }); }
+
+  function continuesWith(api, done) {
+    var local = localHistory(), watched = load('lamplight_watched', {});
 
     function finish(remote, doneMap) {
       var byId = {}, paused = {}, out = [];
@@ -479,10 +496,11 @@
     Lampa.ContentRows.add({
       name: 'LamplightWatchlist', title: 'Lamplight: список просмотра Trakt', index: 1, screen: ['main'],
       call: function () {
-        var api = trakt();
-        if (!api) return;
+        if (!traktWanted()) return;
         return function (cb) {
-          within(3000, call(function () { return api.watchlist({ limit: 20, page: 1 }); })).then(function (r) {
+          new Promise(waitTrakt).then(function (api) {
+            return api ? within(3000, call(function () { return api.watchlist({ limit: 20, page: 1 }); })) : null;
+          }).then(function (r) {
             var list = ((r && r.results) || []).map(function (d) { return traktItem(d, d.method === 'tv', {}); }).filter(Boolean);
             return enrich(list);
           }).then(function (list) { if (list.length) cb({ title: 'Список просмотра Trakt', lg_row: 'watchlist', results: list }); else cb(); }, function () { cb(); });
@@ -703,11 +721,20 @@
     });
   }
 
+  function posterReady(img) {
+    if (img.complete && img.naturalWidth && !/img_load/.test(img.src)) img.classList.add('lg-in');
+  }
+
   /* полоска прогресса и пометка «смотрел» */
   function decorate(el) {
     var d = el.card_data;
     if (!d || !d.id || el.lamplight) return;
     el.lamplight = true;
+    var view = el.querySelector('.card__view'), poster = el.querySelector('.card__img');
+    if (view && poster) {
+      view.setAttribute('data-lg', d.title || d.name || '');
+      posterReady(poster);
+    }
     if (d.lg_progress > 0) el.classList.add('lg-started');
     if (d.lg_progress > 0) $(el).find('.card__view').first().append('<div class="lg-bar"><i style="width:' + Math.min(100, Math.round(d.lg_progress)) + '%"></i></div>');
     /* плашка только там, где она что-то решает: 4K и экранки */
@@ -979,6 +1006,11 @@
       if (home && home.owns(e.target)) home.focus(e.target);
     }, true);
     document.addEventListener('visible', function (e) { if (home && home.owns(e.target)) decorate(e.target); }, true);
+    /* load не всплывает, ловим на погружении */
+    document.addEventListener('load', function (e) {
+      var t = e.target;
+      if (t && t.classList && t.classList.contains('card__img')) posterReady(t);
+    }, true);
     document.addEventListener('hover:long', longPress, true);
     if (Lampa.Activity && Lampa.Activity.active) openHome(Lampa.Activity.active());
 
