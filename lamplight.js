@@ -21,7 +21,7 @@
     '.lg .full-start__background.loaded.dim{opacity:.35}',
     '.lg .lg-veil{position:absolute;left:0;top:-6em;width:100%;height:calc(100% + 6em);z-index:-1;pointer-events:none;background:linear-gradient(90deg,rgba(var(--lg),.94) 0,rgba(var(--lg),.72) 38%,rgba(var(--lg),0) 70%),linear-gradient(0deg,rgb(var(--lg)) 0,rgba(var(--lg),0) 40%),linear-gradient(180deg,rgba(var(--lg),.85) 0,rgba(var(--lg),0) 22%)}',
     /* кадр сразу при входе в карточку, пока Lampa грузит данные */
-    '.lg-pre{position:absolute;left:0;top:-4em;width:100%;height:100vh;z-index:-2;overflow:hidden;pointer-events:none;background:rgb(var(--lg,11,30,40))}',
+    '.lg-pre{position:absolute;left:0;top:-6em;width:100%;height:calc(100vh + 2em);z-index:-2;overflow:hidden;pointer-events:none;background:rgb(var(--lg,11,30,40))}',
     '.lg-pre img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:50% 20%}',
     '.lg-pre div{position:absolute;left:0;top:0;width:100%;height:100%;background:linear-gradient(90deg,rgba(var(--lg,11,30,40),.94) 0,rgba(var(--lg,11,30,40),.72) 38%,rgba(var(--lg,11,30,40),0) 70%),linear-gradient(0deg,rgb(var(--lg,11,30,40)) 0,rgba(var(--lg,11,30,40),0) 40%),linear-gradient(180deg,rgba(var(--lg,11,30,40),.85) 0,rgba(var(--lg,11,30,40),0) 22%)}',
     '.lg-prepared>.activity__loader{background:none}',
