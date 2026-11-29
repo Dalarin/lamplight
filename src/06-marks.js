@@ -33,11 +33,11 @@
       return null;
     }
     var o = W.shows[m.id];
-    if (o) {
-      var st = showStat(o), total = Math.max(o.aired || 0, 0);
-      if (!st.n) return null;
+    var st = o && showStat(o);
+    if (o && st.n) {
+      var total = Math.max(o.aired || 0, 0);
       if (total && st.n >= total) return { text: '✓ Просмотрено всё вышедшее', done: true };
-      var n = nextEpisode(m, o, st.last);
+      var n = nextEpisode(m, o, st.last) || (o.full && o.next) || null;
       return { text: 'Просмотрено ' + st.n + (total ? ' из ' + total : '') + (n ? ', дальше сезон ' + n[0] + ', серия ' + n[1] : ''), part: total ? 100 * st.n / total : 0, next: n };
     }
     /* список не пришёл, но сериал есть в «дальше смотреть» */
@@ -90,6 +90,9 @@
       if (play.length) play.after(b); else root.find('.full-start-new__buttons').first().prepend(b);
       drawState(root, m);
     }
-    waitTrakt(function () { watchedAll(function (w) { if (w && alive()) drawState(root, m); }); });
+    waitTrakt(function () {
+      watchedAll(function (w) { if (w && alive()) drawState(root, m); });
+      showProgress(m, function (ok) { if (ok && alive()) drawState(root, m); });
+    });
   }
 

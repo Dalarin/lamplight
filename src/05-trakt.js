@@ -67,6 +67,21 @@
       try { Promise.resolve(api.get(url)).then(function (r) { ok(Array.isArray(r) ? { list: r } : { err: 'не список' }); }, no); } catch (e) { no(e); }
     });
   }
+  /* Trakt отдаёт списки страницами по 100: идём до конца, но не дальше 1000 */
+  function askAll(api, url) {
+    var all = [], first = '';
+    function page(n) {
+      return limit(ask(api, url + (url.indexOf('?') < 0 ? '?' : '&') + 'page=' + n + '&limit=100')).then(function (r) {
+        if (!r.list) return n > 1 ? { list: all, err: 'страница ' + n + ': ' + r.err } : r;
+        var x = r.list[0] && (r.list[0].movie || r.list[0].show), id = x && x.ids ? x.ids.trakt || x.ids.tmdb : '';
+        if (n > 1 && id && id === first) return { list: all }; // сервер не понимает страницы
+        if (n === 1) first = id;
+        all = all.concat(r.list);
+        return r.list.length < 100 || n >= 10 ? { list: all } : page(n + 1);
+      });
+    }
+    return page(1);
+  }
   function limit(p) { return within(20000, p).then(function (r) { return r || { err: 'нет ответа за 20 с' }; }); }
   function watchedAll(done) {
     var api = trakt();
@@ -76,8 +91,8 @@
     if (wWait) { wWait.push(done); return; }
     wWait = [done];
     Promise.all([
-      limit(ask(api, '/sync/watched/movies')),
-      limit(ask(api, '/sync/watched/shows?extended=full')).then(function (r) { return r.list ? r : limit(ask(api, '/sync/watched/shows')); })
+      askAll(api, '/sync/watched/movies'),
+      askAll(api, '/sync/watched/shows?extended=full').then(function (r) { return r.list ? r : askAll(api, '/sync/watched/shows'); })
     ]).then(function (r) {
       var movies = {}, shows = {};
       /* списки независимы: не пришёл один, второй всё равно пригодится */
@@ -89,10 +104,12 @@
         r[1].list.forEach(function (w) {
           var sh = w.show;
           if (!sh || !sh.ids || !sh.ids.tmdb) return;
-          var o = { aired: +sh.aired_episodes || 0, eps: {} };
+          var o = { aired: +sh.aired_episodes || 0, eps: {}, trakt: sh.ids.trakt, plays: +w.plays || 0 }, old = W.shows[sh.ids.tmdb];
           (w.seasons || []).forEach(function (se) {
             if (se.number > 0) o.eps[se.number] = (se.episodes || []).map(function (ep) { return ep.number; }); // спецвыпуски не считаем
           });
+          /* серий в списке может не быть: точные, взятые с карточки, не теряем */
+          if (!(w.seasons || []).length && old && old.full) { o.eps = old.eps; o.full = old.full; o.aired = old.aired; }
           shows[sh.ids.tmdb] = o;
         });
         W.shows = shows;
@@ -113,6 +130,39 @@
     });
     return { n: n, last: last };
   }
+  /* серии одного сериала: маленький запрос при открытии карточки, раз в 5 минут */
+  var pWait = {};
+  function showProgress(m, cb) {
+    if (pWait[m.id]) { pWait[m.id].push(cb); return; }
+    pWait[m.id] = [cb];
+    function done(ok) {
+      var list = pWait[m.id] || [];
+      delete pWait[m.id];
+      list.forEach(function (f) { f(ok); });
+    }
+    var api = trakt(), o = W.shows[m.id], u = U[m.id];
+    if (!api || typeof api.get !== 'function' || kind(m) !== 'tv' || !fromTmdb(m)) return done(false);
+    if (o && o.full && Date.now() - o.full < 3e5) return done(true);
+    function load2(id) {
+      if (!id) return done(false);
+      within(15000, call(function () { return api.get('/shows/' + id + '/progress/watched?hidden=false&specials=false'); })).then(function (r) {
+        if (!r || !Array.isArray(r.seasons)) return done(false);
+        var x = W.shows[m.id] || (W.shows[m.id] = { plays: 0 });
+        x.trakt = id; x.aired = +r.aired || 0; x.full = Date.now(); x.eps = {};
+        r.seasons.forEach(function (se) {
+          if (se.number > 0) x.eps[se.number] = (se.episodes || []).filter(function (ep) { return ep.completed; }).map(function (ep) { return ep.number; });
+        });
+        x.next = r.next_episode && r.next_episode.number ? [r.next_episode.season, r.next_episode.number] : null;
+        done(true);
+      });
+    }
+    var id = (o && o.trakt) || (u && u.trakt);
+    if (id) return load2(id);
+    within(15000, call(function () { return api.get('/search/tmdb/' + m.id + '?type=show'); })).then(function (r) {
+      var sh = Array.isArray(r) && r[0] && r[0].show;
+      load2(sh && sh.ids && sh.ids.trakt);
+    });
+  }
   function epSeen(id, s, e) { var o = W.shows[id]; return !!(o && o.eps[s] && o.eps[s].indexOf(e) >= 0); }
   function addSeen(d, s, list) {
     if (kind(d) === 'movie') { W.movies[d.id] = new Date().toISOString(); return; }
@@ -131,7 +181,9 @@
           Object.keys(w.movies).forEach(function (id) { out['movie/' + id] = true; });
           Object.keys(w.shows).forEach(function (id) {
             var st = showStat(w.shows[id]);
-            out['tv/' + id] = w.shows[id].aired > 0 && st.n >= w.shows[id].aired ? true : st.last;
+            var o = w.shows[id], n = st.n || o.plays || 0;
+            /* серий в списке нет: судим по числу просмотров, но «дальше смотреть» важнее */
+            out['tv/' + id] = o.aired > 0 && n >= o.aired && !(U[id] && U[id].next) ? true : st.last;
           });
         }
         ok(out);

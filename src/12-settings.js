@@ -43,8 +43,9 @@
         if (!trakt()) return say(traktWanted() ? 'Плагин Trakt.TV не найден' : 'В Trakt не выполнен вход');
         say('Проверяю Trakt');
         W.t = W.tried = 0;
+        var withEps = function () { return Object.keys(W.shows).filter(function (id) { return Object.keys(W.shows[id].eps).length; }).length; };
         W.err = '';
-        watchedAll(function () { say('Trakt: фильмов ' + Object.keys(W.movies).length + ', сериалов ' + Object.keys(W.shows).length + ', дальше смотреть ' + Object.keys(U).length + (W.err ? '. ' + W.err : '')); });
+        watchedAll(function () { say('Trakt: фильмов ' + Object.keys(W.movies).length + ', сериалов ' + Object.keys(W.shows).length + ' (с сериями ' + withEps() + '), дальше смотреть ' + Object.keys(U).length + (W.err ? '. ' + W.err : '')); });
       }
     });
     Lampa.SettingsApi.addParam({ component: C, param: { name: 'lamplight_reset_btn', type: 'button' }, field: { name: 'Вернуть скрытые фильмы' }, onChange: function () { Lampa.Storage.set('lamplight_hidden', {}); say('Вернутся после перезапуска'); } });

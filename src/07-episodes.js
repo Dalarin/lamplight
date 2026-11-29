@@ -46,7 +46,11 @@
     line.use({ onPush: function (ep) { paintEpisode(ep, m); } });
     paint();
     goNext();
-    waitTrakt(function () { watchedAll(function (w) { if (!w || !document.body.contains(line.render(true))) return; paint(); goNext(); }); });
+    waitTrakt(function () {
+      function again(ok) { if (ok && document.body.contains(line.render(true))) { paint(); goNext(); } }
+      watchedAll(again);
+      showProgress(m, again);
+    });
 
     episodeLine = line;
   }
