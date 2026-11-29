@@ -40,6 +40,12 @@
       var n = nextEpisode(m, o, st.last);
       return { text: 'Просмотрено ' + st.n + (total ? ' из ' + total : '') + (n ? ', дальше сезон ' + n[0] + ', серия ' + n[1] : ''), part: total ? 100 * st.n / total : 0, next: n };
     }
+    /* список не пришёл, но сериал есть в «дальше смотреть» */
+    var u = U[m.id];
+    if (u && u.n) {
+      if (u.aired && u.n >= u.aired && !u.next) return { text: '✓ Просмотрено всё вышедшее', done: true };
+      return { text: 'Просмотрено ' + u.n + (u.aired ? ' из ' + u.aired : '') + (u.next ? ', дальше сезон ' + u.next[0] + ', серия ' + u.next[1] : ''), part: u.aired ? 100 * u.n / u.aired : 0, next: u.next };
+    }
     var w;
     try { w = load('online_watched_last', {})[Lampa.Utils.hash(m.original_title || m.original_name)]; } catch (e) { }
     return w && w.episode ? { text: 'Остановка: сезон ' + w.season + ', серия ' + w.episode } : null;

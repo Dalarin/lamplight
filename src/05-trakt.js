@@ -58,18 +58,35 @@
   }
 
   /* ---------- что посмотрено в Trakt: один запрос, компактно, обновление раз в 5 минут ---------- */
-  var W = { t: 0, movies: {}, shows: {} }, wWait = null;
+  var W = { t: 0, movies: {}, shows: {}, err: '' }, wWait = null;
+  var U = {}; // запасной источник: «дальше смотреть» из Trakt, { id: { n, aired, next } }
+  /* как call, но с причиной отказа */
+  function ask(api, url) {
+    return new Promise(function (ok) {
+      function no(e) { ok({ err: e && e.status ? 'код ' + e.status : (e && e.message) || 'ошибка' }); }
+      try { Promise.resolve(api.get(url)).then(function (r) { ok(Array.isArray(r) ? { list: r } : { err: 'не список' }); }, no); } catch (e) { no(e); }
+    });
+  }
+  function limit(p) { return within(20000, p).then(function (r) { return r || { err: 'нет ответа за 20 с' }; }); }
   function watchedAll(done) {
     var api = trakt();
     if (!api || typeof api.get !== 'function') return done(null);
     if (W.t && Date.now() - W.t < 3e5) return done(W);
+    if (W.err && !wWait && Date.now() - (W.tried || 0) < 6e4) return done(W.t ? W : null); // после отказа не долбим сервер
     if (wWait) { wWait.push(done); return; }
     wWait = [done];
-    within(8000, Promise.all([call(function () { return api.get('/sync/watched/movies'); }), call(function () { return api.get('/sync/watched/shows?extended=full'); })])).then(function (r) {
-      if (r && Array.isArray(r[0]) && Array.isArray(r[1])) {
-        var movies = {}, shows = {};
-        r[0].forEach(function (m) { if (m.movie && m.movie.ids && m.movie.ids.tmdb) movies[m.movie.ids.tmdb] = m.last_watched_at || 1; });
-        r[1].forEach(function (w) {
+    Promise.all([
+      limit(ask(api, '/sync/watched/movies')),
+      limit(ask(api, '/sync/watched/shows?extended=full')).then(function (r) { return r.list ? r : limit(ask(api, '/sync/watched/shows')); })
+    ]).then(function (r) {
+      var movies = {}, shows = {};
+      /* списки независимы: не пришёл один, второй всё равно пригодится */
+      if (r[0].list) {
+        r[0].list.forEach(function (m) { if (m.movie && m.movie.ids && m.movie.ids.tmdb) movies[m.movie.ids.tmdb] = m.last_watched_at || 1; });
+        W.movies = movies;
+      }
+      if (r[1].list) {
+        r[1].list.forEach(function (w) {
           var sh = w.show;
           if (!sh || !sh.ids || !sh.ids.tmdb) return;
           var o = { aired: +sh.aired_episodes || 0, eps: {} };
@@ -78,8 +95,11 @@
           });
           shows[sh.ids.tmdb] = o;
         });
-        W = { t: Date.now(), movies: movies, shows: shows };
+        W.shows = shows;
       }
+      W.err = [r[0].err ? 'фильмы: ' + r[0].err : '', r[1].err ? 'сериалы: ' + r[1].err : ''].filter(Boolean).join('; ');
+      if (r[0].list || r[1].list) W.t = Date.now();
+      W.tried = Date.now();
       var list = wWait;
       wWait = null;
       list.forEach(function (f) { f(W.t ? W : null); });

@@ -70,7 +70,7 @@
     var st = cardState(movie), w;
     if (st && st.next) return st.next;
     try { w = load('online_watched_last', {})[Lampa.Utils.hash(movie.original_title || movie.original_name)]; } catch (e) { }
-    return !W.shows[movie.id] && w && w.episode ? [+w.season, +w.episode] : null;
+    return !W.shows[movie.id] && !U[movie.id] && w && w.episode ? [+w.season, +w.episode] : null;
   }
   function covers(p, w) { return !!(w && p.s && p.s.indexOf(w[0]) >= 0 && (p.s.length > 1 || !p.a || (p.a <= w[1] && p.b >= w[1]))); }
   function health(sd) { return sd >= 100 ? 'Быстро' : sd >= 20 ? 'Нормально' : 'Может не хватить'; }
@@ -92,7 +92,7 @@
     function own(p) { return p.v.some(function (v) { return voice.indexOf(v) >= 0; }); }
     function score(el) {
       var p = el.lg;
-      return (covers(p, want) ? 2000 : 0) + (p.s ? Math.max.apply(null, p.s) * 600 : 0) + (own(p) ? 300 : 0) + (p.q === '1080p' ? 120 : p.q === '4K' ? 60 : 0) + Math.min(p.sd, 400) / 4 - (p.rate > HEAVY ? 200 : 0) - (p.sd < 5 ? 300 : 0);
+      return (covers(p, want) ? 2000 : 0) + (p.s ? Math.max.apply(null, p.s) * 600 : 0) + (own(p) ? 300 : 0) + (p.q === '1080p' ? 120 : p.q === '4K' ? 60 : 0) + Math.min(p.sd, 400) / 4 - (p.rate > HEAVY ? 200 : 0) - (p.sd < 5 ? 300 : 0) - (p.rate > 0 && p.rate < 1.5 ? 500 : 0); // слишком маленькие: отрывки и музыка
     }
     function pass(el) { var p = el.lg; return !p || ((!st.s || (p.s && p.s.indexOf(st.s) >= 0)) && (!st.v || p.v.indexOf(st.v) >= 0) && (!st.q || p.q === st.q)); }
     function groupKey(p) { return [p.s && p.s.join('.'), p.a, p.b, p.v.slice().sort().join('+'), p.q, p.type].join('|'); }
@@ -264,7 +264,7 @@
     var card = comp.render().find('.explorer-card__body').first(), det = $('<div class="lg-tdet"></div>');
     comp.render().addClass('lg-ex');
     card.find('.explorer-card__descr').after(det);
-    if (want) card.find('.explorer-card__genres').after($('<div class="lg-tdet lg-tnext"></div>').text((W.shows[movie.id] ? 'По Trakt дальше' : 'Остановка:') + ' сезон ' + want[0] + ', серия ' + want[1]));
+    if (want) card.find('.explorer-card__genres').after($('<div class="lg-tdet lg-tnext"></div>').text((W.shows[movie.id] || U[movie.id] ? 'По Trakt дальше' : 'Остановка:') + ' сезон ' + want[0] + ', серия ' + want[1]));
     this.focus = function (node) {
       var el = node.lgEl, p = el && el.lg;
       if (broken || !p) return;

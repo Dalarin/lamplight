@@ -37,6 +37,16 @@
       Lampa.SettingsApi.addParam({ component: C, param: { name: p[0], type: 'trigger', default: p[3] }, field: { name: p[1], description: p[2] } });
     });
     Lampa.SettingsApi.addParam({ component: C, param: { name: 'lamplight_rows_btn', type: 'button' }, field: { name: 'Ряды главного экрана', description: 'Скрыть, закрепить, поменять порядок' }, onChange: rowsMenu });
+    Lampa.SettingsApi.addParam({
+      component: C, param: { name: 'lamplight_trakt_btn', type: 'button' }, field: { name: 'Проверить Trakt', description: 'Что пришло и что нет' },
+      onChange: function () {
+        if (!trakt()) return say(traktWanted() ? 'Плагин Trakt.TV не найден' : 'В Trakt не выполнен вход');
+        say('Проверяю Trakt');
+        W.t = W.tried = 0;
+        W.err = '';
+        watchedAll(function () { say('Trakt: фильмов ' + Object.keys(W.movies).length + ', сериалов ' + Object.keys(W.shows).length + ', дальше смотреть ' + Object.keys(U).length + (W.err ? '. ' + W.err : '')); });
+      }
+    });
     Lampa.SettingsApi.addParam({ component: C, param: { name: 'lamplight_reset_btn', type: 'button' }, field: { name: 'Вернуть скрытые фильмы' }, onChange: function () { Lampa.Storage.set('lamplight_hidden', {}); say('Вернутся после перезапуска'); } });
   }
 

@@ -483,18 +483,35 @@
   }
 
   /* ---------- что посмотрено в Trakt: один запрос, компактно, обновление раз в 5 минут ---------- */
-  var W = { t: 0, movies: {}, shows: {} }, wWait = null;
+  var W = { t: 0, movies: {}, shows: {}, err: '' }, wWait = null;
+  var U = {}; // запасной источник: «дальше смотреть» из Trakt, { id: { n, aired, next } }
+  /* как call, но с причиной отказа */
+  function ask(api, url) {
+    return new Promise(function (ok) {
+      function no(e) { ok({ err: e && e.status ? 'код ' + e.status : (e && e.message) || 'ошибка' }); }
+      try { Promise.resolve(api.get(url)).then(function (r) { ok(Array.isArray(r) ? { list: r } : { err: 'не список' }); }, no); } catch (e) { no(e); }
+    });
+  }
+  function limit(p) { return within(20000, p).then(function (r) { return r || { err: 'нет ответа за 20 с' }; }); }
   function watchedAll(done) {
     var api = trakt();
     if (!api || typeof api.get !== 'function') return done(null);
     if (W.t && Date.now() - W.t < 3e5) return done(W);
+    if (W.err && !wWait && Date.now() - (W.tried || 0) < 6e4) return done(W.t ? W : null); // после отказа не долбим сервер
     if (wWait) { wWait.push(done); return; }
     wWait = [done];
-    within(8000, Promise.all([call(function () { return api.get('/sync/watched/movies'); }), call(function () { return api.get('/sync/watched/shows?extended=full'); })])).then(function (r) {
-      if (r && Array.isArray(r[0]) && Array.isArray(r[1])) {
-        var movies = {}, shows = {};
-        r[0].forEach(function (m) { if (m.movie && m.movie.ids && m.movie.ids.tmdb) movies[m.movie.ids.tmdb] = m.last_watched_at || 1; });
-        r[1].forEach(function (w) {
+    Promise.all([
+      limit(ask(api, '/sync/watched/movies')),
+      limit(ask(api, '/sync/watched/shows?extended=full')).then(function (r) { return r.list ? r : limit(ask(api, '/sync/watched/shows')); })
+    ]).then(function (r) {
+      var movies = {}, shows = {};
+      /* списки независимы: не пришёл один, второй всё равно пригодится */
+      if (r[0].list) {
+        r[0].list.forEach(function (m) { if (m.movie && m.movie.ids && m.movie.ids.tmdb) movies[m.movie.ids.tmdb] = m.last_watched_at || 1; });
+        W.movies = movies;
+      }
+      if (r[1].list) {
+        r[1].list.forEach(function (w) {
           var sh = w.show;
           if (!sh || !sh.ids || !sh.ids.tmdb) return;
           var o = { aired: +sh.aired_episodes || 0, eps: {} };
@@ -503,8 +520,11 @@
           });
           shows[sh.ids.tmdb] = o;
         });
-        W = { t: Date.now(), movies: movies, shows: shows };
+        W.shows = shows;
       }
+      W.err = [r[0].err ? 'фильмы: ' + r[0].err : '', r[1].err ? 'сериалы: ' + r[1].err : ''].filter(Boolean).join('; ');
+      if (r[0].list || r[1].list) W.t = Date.now();
+      W.tried = Date.now();
       var list = wWait;
       wWait = null;
       list.forEach(function (f) { f(W.t ? W : null); });
@@ -585,6 +605,12 @@
       if (total && st.n >= total) return { text: '✓ Просмотрено всё вышедшее', done: true };
       var n = nextEpisode(m, o, st.last);
       return { text: 'Просмотрено ' + st.n + (total ? ' из ' + total : '') + (n ? ', дальше сезон ' + n[0] + ', серия ' + n[1] : ''), part: total ? 100 * st.n / total : 0, next: n };
+    }
+    /* список не пришёл, но сериал есть в «дальше смотреть» */
+    var u = U[m.id];
+    if (u && u.n) {
+      if (u.aired && u.n >= u.aired && !u.next) return { text: '✓ Просмотрено всё вышедшее', done: true };
+      return { text: 'Просмотрено ' + u.n + (u.aired ? ' из ' + u.aired : '') + (u.next ? ', дальше сезон ' + u.next[0] + ', серия ' + u.next[1] : ''), part: u.aired ? 100 * u.n / u.aired : 0, next: u.next };
     }
     var w;
     try { w = load('online_watched_last', {})[Lampa.Utils.hash(m.original_title || m.original_name)]; } catch (e) { }
@@ -800,6 +826,8 @@
         var n = u.trakt_upnext_next_episode, t = +u.trakt_upnext_total || 0, w = +u.trakt_upnext_watched || 0;
         var it = traktItem(u, true, { lg_progress: t ? Math.round(100 * w / t) : 0, lg_next: n, lg_note: n && n.number ? 'дальше сезон ' + n.season + ', серия ' + n.number : '' });
         if (!it) return;
+        var soon = n && n.first_aired && new Date(n.first_aired).getTime() > Date.now();
+        U[it.id] = { n: w, aired: t, next: n && n.number && !soon ? [n.season, n.number] : null };
         /* следующей серии нет, она ещё не вышла или всё вышедшее посмотрено */
         if (!n || (t && w >= t) || (n.first_aired && new Date(n.first_aired).getTime() > Date.now())) { doneMap[key(it)] = true; return; }
         list.push(it);
@@ -1367,7 +1395,7 @@
     var st = cardState(movie), w;
     if (st && st.next) return st.next;
     try { w = load('online_watched_last', {})[Lampa.Utils.hash(movie.original_title || movie.original_name)]; } catch (e) { }
-    return !W.shows[movie.id] && w && w.episode ? [+w.season, +w.episode] : null;
+    return !W.shows[movie.id] && !U[movie.id] && w && w.episode ? [+w.season, +w.episode] : null;
   }
   function covers(p, w) { return !!(w && p.s && p.s.indexOf(w[0]) >= 0 && (p.s.length > 1 || !p.a || (p.a <= w[1] && p.b >= w[1]))); }
   function health(sd) { return sd >= 100 ? 'Быстро' : sd >= 20 ? 'Нормально' : 'Может не хватить'; }
@@ -1389,7 +1417,7 @@
     function own(p) { return p.v.some(function (v) { return voice.indexOf(v) >= 0; }); }
     function score(el) {
       var p = el.lg;
-      return (covers(p, want) ? 2000 : 0) + (p.s ? Math.max.apply(null, p.s) * 600 : 0) + (own(p) ? 300 : 0) + (p.q === '1080p' ? 120 : p.q === '4K' ? 60 : 0) + Math.min(p.sd, 400) / 4 - (p.rate > HEAVY ? 200 : 0) - (p.sd < 5 ? 300 : 0);
+      return (covers(p, want) ? 2000 : 0) + (p.s ? Math.max.apply(null, p.s) * 600 : 0) + (own(p) ? 300 : 0) + (p.q === '1080p' ? 120 : p.q === '4K' ? 60 : 0) + Math.min(p.sd, 400) / 4 - (p.rate > HEAVY ? 200 : 0) - (p.sd < 5 ? 300 : 0) - (p.rate > 0 && p.rate < 1.5 ? 500 : 0); // слишком маленькие: отрывки и музыка
     }
     function pass(el) { var p = el.lg; return !p || ((!st.s || (p.s && p.s.indexOf(st.s) >= 0)) && (!st.v || p.v.indexOf(st.v) >= 0) && (!st.q || p.q === st.q)); }
     function groupKey(p) { return [p.s && p.s.join('.'), p.a, p.b, p.v.slice().sort().join('+'), p.q, p.type].join('|'); }
@@ -1561,7 +1589,7 @@
     var card = comp.render().find('.explorer-card__body').first(), det = $('<div class="lg-tdet"></div>');
     comp.render().addClass('lg-ex');
     card.find('.explorer-card__descr').after(det);
-    if (want) card.find('.explorer-card__genres').after($('<div class="lg-tdet lg-tnext"></div>').text((W.shows[movie.id] ? 'По Trakt дальше' : 'Остановка:') + ' сезон ' + want[0] + ', серия ' + want[1]));
+    if (want) card.find('.explorer-card__genres').after($('<div class="lg-tdet lg-tnext"></div>').text((W.shows[movie.id] || U[movie.id] ? 'По Trakt дальше' : 'Остановка:') + ' сезон ' + want[0] + ', серия ' + want[1]));
     this.focus = function (node) {
       var el = node.lgEl, p = el && el.lg;
       if (broken || !p) return;
@@ -1645,6 +1673,16 @@
       Lampa.SettingsApi.addParam({ component: C, param: { name: p[0], type: 'trigger', default: p[3] }, field: { name: p[1], description: p[2] } });
     });
     Lampa.SettingsApi.addParam({ component: C, param: { name: 'lamplight_rows_btn', type: 'button' }, field: { name: 'Ряды главного экрана', description: 'Скрыть, закрепить, поменять порядок' }, onChange: rowsMenu });
+    Lampa.SettingsApi.addParam({
+      component: C, param: { name: 'lamplight_trakt_btn', type: 'button' }, field: { name: 'Проверить Trakt', description: 'Что пришло и что нет' },
+      onChange: function () {
+        if (!trakt()) return say(traktWanted() ? 'Плагин Trakt.TV не найден' : 'В Trakt не выполнен вход');
+        say('Проверяю Trakt');
+        W.t = W.tried = 0;
+        W.err = '';
+        watchedAll(function () { say('Trakt: фильмов ' + Object.keys(W.movies).length + ', сериалов ' + Object.keys(W.shows).length + ', дальше смотреть ' + Object.keys(U).length + (W.err ? '. ' + W.err : '')); });
+      }
+    });
     Lampa.SettingsApi.addParam({ component: C, param: { name: 'lamplight_reset_btn', type: 'button' }, field: { name: 'Вернуть скрытые фильмы' }, onChange: function () { Lampa.Storage.set('lamplight_hidden', {}); say('Вернутся после перезапуска'); } });
   }
 

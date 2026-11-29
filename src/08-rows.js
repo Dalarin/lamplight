@@ -57,6 +57,8 @@
         var n = u.trakt_upnext_next_episode, t = +u.trakt_upnext_total || 0, w = +u.trakt_upnext_watched || 0;
         var it = traktItem(u, true, { lg_progress: t ? Math.round(100 * w / t) : 0, lg_next: n, lg_note: n && n.number ? 'дальше сезон ' + n.season + ', серия ' + n.number : '' });
         if (!it) return;
+        var soon = n && n.first_aired && new Date(n.first_aired).getTime() > Date.now();
+        U[it.id] = { n: w, aired: t, next: n && n.number && !soon ? [n.season, n.number] : null };
         /* следующей серии нет, она ещё не вышла или всё вышедшее посмотрено */
         if (!n || (t && w >= t) || (n.first_aired && new Date(n.first_aired).getTime() > Date.now())) { doneMap[key(it)] = true; return; }
         list.push(it);
