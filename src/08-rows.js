@@ -59,6 +59,7 @@
         if (!it) return;
         var soon = n && n.first_aired && new Date(n.first_aired).getTime() > Date.now();
         U[it.id] = { trakt: u.ids && u.ids.trakt, n: w, aired: t, next: n && n.number && !soon ? [n.season, n.number] : null };
+        if (!w) return; // ни одной серии не посмотрено: это не «продолжить»
         /* следующей серии нет, она ещё не вышла или всё вышедшее посмотрено */
         if (!n || (t && w >= t) || (n.first_aired && new Date(n.first_aired).getTime() > Date.now())) { doneMap[key(it)] = true; return; }
         list.push(it);
